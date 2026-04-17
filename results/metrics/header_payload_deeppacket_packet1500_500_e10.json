@@ -1,0 +1,11 @@
+{
+  "experiment": "header_payload_deeppacket_packet1500_500_e10",
+  "input_mode": "header_plus_encrypted_payload",
+  "input_bytes": 1500,
+  "model": "DeepPacketCNN",
+  "epochs": 10,
+  "device": "cpu",
+  "best_valid_acc": 0.756066411238825,
+  "test_loss": 0.6075684791852809,
+  "test_acc": 0.7779195915762603
+}
