@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+
+data/
+lpf/
+.conda-pkgs/
+
+.pytest_cache/
+.mypy_cache/
