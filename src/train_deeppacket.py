@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,20 @@ from torch import nn
 from src.constants import CLASS_NAMES
 from src.data_loading import make_loader, load_numpy_split
 from src.models.deeppacket_cnn import DeepPacketCNN
+
+
+def set_seed(seed: int, deterministic: bool) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+    if deterministic:
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+    else:
+        torch.backends.cudnn.deterministic = False
 
 
 def get_device(device_name: str) -> torch.device:
@@ -66,8 +81,9 @@ def confusion_matrix(model: nn.Module, loader, device: torch.device, num_classes
 
 
 def train(args: argparse.Namespace) -> None:
+    set_seed(args.seed, args.deterministic)
     device = get_device(args.device)
-    if device.type == "cuda":
+    if device.type == "cuda" and not args.deterministic:
         torch.backends.cudnn.benchmark = True
     x_train, _ = load_numpy_split(args.data_dir, "train", normalize=True)
     input_size = int(x_train.shape[1])
@@ -89,6 +105,7 @@ def train(args: argparse.Namespace) -> None:
     )
 
     best_valid_acc = -1.0
+    best_epoch = -1
     best_state = None
     history = []
 
@@ -137,6 +154,7 @@ def train(args: argparse.Namespace) -> None:
 
         if valid_acc > best_valid_acc:
             best_valid_acc = valid_acc
+            best_epoch = epoch
             best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
 
     if best_state is None:
@@ -155,11 +173,19 @@ def train(args: argparse.Namespace) -> None:
             "input_size": input_size,
             "dropout": args.dropout,
             "dense_dims": args.dense_dims,
+            "seed": args.seed,
+            "best_epoch": best_epoch,
+            "best_valid_acc": best_valid_acc,
+            "data_dir": str(args.data_dir),
         },
         args.output_dir / "deeppacket_cnn.pt",
     )
     metrics = {
         "device": str(device),
+        "seed": args.seed,
+        "deterministic": args.deterministic,
+        "data_dir": str(args.data_dir),
+        "best_epoch": best_epoch,
         "best_valid_acc": best_valid_acc,
         "test_loss": test_loss,
         "test_acc": test_acc,
@@ -167,6 +193,22 @@ def train(args: argparse.Namespace) -> None:
         "confusion_matrix": cm.tolist(),
     }
     (args.output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    train_config = {
+        "data_dir": str(args.data_dir),
+        "output_dir": str(args.output_dir),
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "lr": args.lr,
+        "weight_decay": args.weight_decay,
+        "dropout": args.dropout,
+        "dense_dims": args.dense_dims,
+        "device": args.device,
+        "seed": args.seed,
+        "deterministic": args.deterministic,
+    }
+    (args.output_dir / "train_config.json").write_text(
+        json.dumps(train_config, indent=2), encoding="utf-8"
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -184,6 +226,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dropout", type=float, default=0.05)
     parser.add_argument("--dense-dims", type=int, nargs="+", default=[600, 500, 400, 300, 200, 100, 50])
     parser.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="cuda")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="Use deterministic backend settings for reproducible training.",
+    )
     return parser.parse_args()
 
 
