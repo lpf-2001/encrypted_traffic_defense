@@ -13,12 +13,25 @@ from src.constants import CLASS_NAMES
 from src.models.byte_cnn import ByteCNN
 
 
-def get_device() -> torch.device:
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    if torch.cuda.is_available():
+def get_device(device_name: str) -> torch.device:
+    requested = device_name.lower()
+    if requested == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    if requested == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested, but no CUDA device is available.")
         return torch.device("cuda")
-    return torch.device("cpu")
+    if requested == "mps":
+        if not torch.backends.mps.is_available():
+            raise RuntimeError("MPS was requested, but no MPS device is available.")
+        return torch.device("mps")
+    if requested == "cpu":
+        return torch.device("cpu")
+    raise ValueError(f"Unsupported device: {device_name}")
 
 
 def load_split(data_dir: Path, split: str) -> tuple[torch.Tensor, torch.Tensor]:
@@ -52,7 +65,9 @@ def evaluate(model: nn.Module, loader: DataLoader, criterion: nn.Module, device:
 
 
 def train(args: argparse.Namespace) -> None:
-    device = get_device()
+    device = get_device(args.device)
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = True
     train_loader = make_loader(args.data_dir, "train", args.batch_size, True)
     valid_loader = make_loader(args.data_dir, "valid", args.batch_size, False)
     test_loader = make_loader(args.data_dir, "test", args.batch_size, False)
@@ -146,6 +161,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="cuda")
     return parser.parse_args()
 
 
