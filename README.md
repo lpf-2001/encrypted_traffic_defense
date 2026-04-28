@@ -92,6 +92,8 @@ The repository now includes multiple architecture-diverse attack models:
 
 See [docs/ATTACK_MODELS.md](docs/ATTACK_MODELS.md).
 
+For deployment interpretation and prototype planning, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ## Current Results | 当前结果
 
 Main completed setting:
@@ -126,6 +128,7 @@ Interpretation:
 encrypted_traffic_defense/
 ├── docs/
 │   ├── ATTACK_MODELS.md
+│   ├── DEPLOYMENT.md
 │   └── EXPERIMENTS.md
 ├── envs/
 │   └── et_bert.yml
@@ -272,6 +275,8 @@ This repository is not yet the final online tunnel prototype, but its defense lo
 4. the application then processes the restored traffic normally.
 
 这正对应论文里更容易自洽的“`受保护端点之间的 overlay tunnel / 双端代理`”场景，而不是要求公网第三方服务器直接理解你的扰动。
+
+更完整的部署边界、组件职责、原型阶段规划见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
 
 ## What Is Tracked in Git | 仓库中保留什么
 
