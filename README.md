@@ -1,55 +1,126 @@
 # Encrypted Traffic Defense
 
-Research code for reversible `payload-only` traffic morphing against encrypted-traffic classifiers.
+Reversible `payload-only` traffic morphing for misleading encrypted-traffic classifiers in a controlled two-endpoint deployment setting.
 
-This repository implements the current offline stage of the project:
+面向加密流量分类防御的可逆 `payload-only` 扰动研究代码库。目标是在业务可用、数据包正常转发、接收端可在协议解析前完整复原的前提下，稳定误导基于 `payload` 的流量分类器。
 
-1. parse `pcap` / `pcapng` captures,
-2. extract transport-layer payload bytes,
-3. apply reversible payload morphing before payload parsing,
-4. rebuild morphed captures or datasets,
-5. train attack models on clean payloads,
-6. evaluate how well the morphed payloads mislead those classifiers.
+## Overview | 项目概述
 
-The design target is a controlled two-endpoint deployment setting where both endpoints can run a local proxy, sidecar, local VPN, or overlay-tunnel style component. The outer payload can be morphed, while the receiver restores it before the protected encrypted application payload is parsed.
+This repository contains the current offline research pipeline for encrypted-traffic defense under a restricted but practically meaningful threat model:
 
-## Threat Model
+- the attacker is a `black-box` classifier,
+- the attacker sees `payload bytes only`,
+- side-channel features such as packet length, timing, and direction statistics are currently out of scope,
+- both protected endpoints are deployable and can run a local proxy / sidecar / overlay-tunnel style component.
 
-- Attacker is a `black-box` encrypted-traffic classifier.
-- Attacker observes `payload bytes only`.
-- Packet length, timing, and other side channels are currently out of scope.
-- Attacker may classify offline or online; the current evaluation pipeline focuses on `offline` classification.
-- Attacker does not perform adversarial training.
+本仓库实现的是论文当前阶段的 `离线验证 + 可部署原型前置代码`。核心场景是：
 
-## Main Defense
+- 攻击者是 `黑盒` 模型，
+- 攻击者只看 `payload 字节序列`，
+- 暂不考虑包长、时序等侧信道，
+- 防御双方端点可控，可通过本地代理、sidecar、透明转发或 overlay tunnel 部署。
+
+## Research Goal | 研究目标
+
+We study whether a defender can modify encrypted payload bytes in a `reversible` manner so that:
+
+1. packets remain forwardable,
+2. the receiver can restore the original encrypted payload before application parsing,
+3. business semantics are preserved,
+4. payload-based classifiers are misled at low perturbation cost.
+
+我们关注的问题是：能否在 `完全可逆`、`低开销`、`不破坏业务语义` 的条件下，仅通过修改加密流量的 `payload`，让基于 `payload` 的流量分类器稳定失效。
+
+## Main Defense | 核心防御方法
 
 Current main method:
 
 - `saliency-guided-xor-shuffle`
 
-Core idea:
+Pipeline:
 
 1. train a surrogate `DeepPacket`-style classifier on clean payloads,
-2. compute block saliency on payload bytes,
+2. compute payload block saliency,
 3. select the most salient blocks under a perturbation budget,
-4. apply a keyed reversible `xor + block shuffle` transform only to those selected blocks.
+4. apply a keyed reversible `xor + block shuffle` transform only to those blocks.
 
-The defense tracks perturbation cost explicitly:
+当前主方法流程：
 
-- `touched ratio`: fraction of payload bytes touched by the defense
-- `value ratio`: fraction of payload bytes whose values change
-- `position ratio`: fraction of payload bytes whose positions change
+1. 用干净样本训练 `DeepPacket` 风格替代模型，
+2. 计算 payload 分块显著性，
+3. 在预算约束下选取最重要的块，
+4. 仅对这些块施加 `可逆 XOR + 分块置换`。
 
-## Implemented Attack Models
+## Threat Model | 威胁模型
+
+### Attacker
+
+- black-box encrypted-traffic classifier
+- input: raw payload byte sequence
+- inference: offline by default, but the defense is designed to remain meaningful for online settings with endpoint control
+- no adversarial training
+
+### Defender
+
+- controls both endpoints
+- may deploy a local proxy, sidecar, local VPN, or overlay tunnel
+- may perturb payload before it enters the normal protocol stack
+- may restore the original encrypted payload before the receiver parses it
+
+### Out of Scope
+
+- packet length side channels
+- inter-packet timing
+- burst patterns
+- adaptive adversarial retraining
+
+## Implemented Attack Models | 已实现攻击模型
+
+The repository now includes multiple architecture-diverse attack models:
 
 - `DeepPacket`-style `1D-CNN`
 - `ET-BERT`-style hex-token Transformer
 - `BiGRU` byte-sequence classifier
 - `byte n-gram + Linear SVM`
 
-See [docs/ATTACK_MODELS.md](docs/ATTACK_MODELS.md) for details and current results.
+这样做的目的不是单纯堆模型数量，而是覆盖不同归纳偏置：
 
-## Repository Layout
+- `CNN`
+- `Transformer`
+- `RNN`
+- `传统机器学习`
+
+See [docs/ATTACK_MODELS.md](docs/ATTACK_MODELS.md).
+
+## Current Results | 当前结果
+
+Main completed setting:
+
+- dataset: `USTC-TFC2016`
+- payload length: `1500`
+- max packets per class: `1000`
+- edit fraction: `0.25`
+- block size: `16`
+- seed: `42`
+
+### Main defense under different attack models
+
+| Attack Model | Clean Acc | Morphed Acc | ASR |
+|---|---:|---:|---:|
+| DeepPacket | 0.9540 | 0.2160 | 0.7741 |
+| ET-BERT `mini` | 0.9515 | 0.1155 | 0.8807 |
+| BiGRU | 0.9485 | 0.1195 | 0.8777 |
+| Byte N-Gram Linear SVM | 0.9085 | 0.3895 | 0.5861 |
+
+Interpretation:
+
+- `clean accuracy`: attack-model accuracy on clean payloads
+- `morphed accuracy`: attack-model accuracy after defense perturbation, lower is better for the defender
+- `ASR`: fraction of clean-correct samples that become wrong after perturbation, higher is better for the defender
+
+详细结果见 [results/summary.md](results/summary.md) 和 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+
+## Repository Layout | 目录结构
 
 ```text
 encrypted_traffic_defense/
@@ -89,7 +160,7 @@ encrypted_traffic_defense/
 └── README.md
 ```
 
-## Setup
+## Installation | 环境安装
 
 ### Option 1: Conda
 
@@ -106,55 +177,33 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Optional ET-BERT-specific environment
+### Optional ET-BERT environment
 
 ```bash
 conda env create -f envs/et_bert.yml -p ./.conda-envs/et-bert
 conda activate ./.conda-envs/et-bert
 ```
 
-## Data Assumptions
+Note:
 
-The offline experiments expect a directory tree of `pcap` / `pcapng` files, for example:
+- `ET-BERT` evaluation additionally needs a local ET-BERT vocabulary and config file.
+- The current repository integrates an `ET-BERT-style` evaluation path. Do not claim official pretrained checkpoint usage unless one is actually added.
+
+## Quick Start | 快速开始
+
+Assume:
 
 ```bash
 export DATASET_DIR=/path/to/USTC-TFC2016
 ```
 
-The current formal experiments were run primarily on:
-
-- `USTC-TFC2016`
-- `ISCX-Tor2016`
-
-## Quick Start
-
-Inspect captures:
+### 1. Inspect captures
 
 ```bash
 PYTHONPATH=src python3 -m rdpg.cli inspect --input "$DATASET_DIR"
 ```
 
-Morph captures:
-
-```bash
-PYTHONPATH=src python3 -m rdpg.cli morph \
-  --input "$DATASET_DIR" \
-  --output ./out/morphed \
-  --key rdpg-demo-key \
-  --mode xor-shuffle
-```
-
-Restore morphed captures:
-
-```bash
-PYTHONPATH=src python3 -m rdpg.cli restore \
-  --input ./out/morphed \
-  --output ./out/restored \
-  --key rdpg-demo-key \
-  --mode xor-shuffle
-```
-
-Run the DeepPacket baseline:
+### 2. Run the DeepPacket baseline
 
 ```bash
 PYTHONPATH=src python3 -m rdpg.cli run-deeppacket \
@@ -166,7 +215,7 @@ PYTHONPATH=src python3 -m rdpg.cli run-deeppacket \
   --epochs 8
 ```
 
-Run the saliency-guided defense:
+### 3. Run the saliency-guided defense
 
 ```bash
 PYTHONPATH=src python3 -m rdpg.cli run-saliency-defense \
@@ -177,10 +226,13 @@ PYTHONPATH=src python3 -m rdpg.cli run-saliency-defense \
   --edit-fraction 0.25 \
   --fixed-length 1500 \
   --max-packets-per-class 1000 \
-  --epochs 8
+  --epochs 8 \
+  --seed 42
 ```
 
-Run ET-BERT on a saved evaluation artifact:
+### 4. Evaluate additional attack models on the same artifact
+
+ET-BERT:
 
 ```bash
 bash scripts/run_et_bert_attack.sh \
@@ -188,7 +240,7 @@ bash scripts/run_et_bert_attack.sh \
   ./out/et_bert_attack
 ```
 
-Run BiGRU on a saved evaluation artifact:
+BiGRU:
 
 ```bash
 bash scripts/run_bigru_attack.sh \
@@ -196,7 +248,7 @@ bash scripts/run_bigru_attack.sh \
   ./out/bigru_attack
 ```
 
-Run byte n-gram Linear SVM on a saved evaluation artifact:
+N-gram SVM:
 
 ```bash
 bash scripts/run_ngram_svm_attack.sh \
@@ -204,43 +256,51 @@ bash scripts/run_ngram_svm_attack.sh \
   ./out/ngram_svm_attack
 ```
 
-Build the aggregate markdown and PDF summary table:
+### 5. Build the final comparison table
 
 ```bash
 python3 scripts/build_attack_model_summary.py
 ```
 
-## Main CLI Commands
+## Deployment Interpretation | 部署含义
 
-- `inspect`
-- `morph`
-- `restore`
-- `export-payloads`
-- `run-deeppacket`
-- `run-sweep`
-- `plot-tradeoff`
-- `run-saliency-defense`
-- `run-hex-transformer`
-- `run-et-bert`
-- `run-bigru`
-- `run-ngram-svm`
+This repository is not yet the final online tunnel prototype, but its defense logic is designed for a deployment story where:
 
-## Current Results Snapshot
+1. the sender-side proxy morphs the outer protected payload,
+2. intermediate devices only forward packets and do not need to understand the transform,
+3. the receiver-side proxy restores the original encrypted payload before further parsing,
+4. the application then processes the restored traffic normally.
 
-Formal completed comparisons at roughly the same perturbation cost:
+这正对应论文里更容易自洽的“`受保护端点之间的 overlay tunnel / 双端代理`”场景，而不是要求公网第三方服务器直接理解你的扰动。
 
-- `DeepPacket`: clean `0.9540`, morphed `0.2160`, ASR `0.7741`
-- `ET-BERT mini`: clean `0.9515`, morphed `0.1155`, ASR `0.8807`
-- `byte n-gram + Linear SVM`: clean `0.9085`, morphed `0.3895`, ASR `0.5861`
+## What Is Tracked in Git | 仓库中保留什么
 
-Validated third neural attack model:
+The repository tracks:
 
-- `BiGRU`: clean `0.9485`, morphed `0.1195`, ASR `0.8777`
+- source code,
+- scripts,
+- environment files,
+- experiment documentation,
+- compact result summaries.
 
-See [results/summary.md](results/summary.md) for a compact written summary and [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) for the actual experiment workflow.
+The repository does not track:
 
-## Notes
+- large local `out/` artifacts,
+- model checkpoints,
+- local caches,
+- temporary environments.
 
-- This repository is for the `offline validation` stage, not the final online proxy implementation.
-- `ET-BERT` here is evaluated through the integrated local ET-BERT-style pipeline and config-driven attack wrapper. Do not overclaim use of an official pretrained checkpoint unless you actually add one.
-- Large local artifacts under `out/` are intentionally ignored by Git.
+## Limitations | 当前局限
+
+- side channels are not yet modeled,
+- no adaptive adversarial retraining yet,
+- current repository focuses on offline validation rather than the full online prototype,
+- ET-BERT integration is config-driven and local-resource dependent.
+
+## Suggested Citation Note | 引用说明建议
+
+If this repository is used in a paper draft, describe it conservatively as:
+
+> a research codebase for reversible payload morphing against payload-only encrypted-traffic classifiers under a controlled two-endpoint deployment model
+
+不要把当前实现写成“已完成通用互联网场景部署”，也不要把本地 ET-BERT 风格实验写成“官方预训练 ET-BERT 完整复现”，除非后续确实补齐。
