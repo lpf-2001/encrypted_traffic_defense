@@ -1,10 +1,19 @@
 .DS_Store
+.venv/
+.conda-envs/
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 
-data/
-lpf/
-.conda-pkgs/
+out/
+!out/attack_model_summary.md
+!out/attack_model_summary_table.md
+!out/attack_model_summary_table.pdf
 
-.pytest_cache/
-.mypy_cache/
+plan/
+*.npz
+*.keras
+*.pt
+*.joblib
+*.png

@@ -1,232 +1,246 @@
 # Encrypted Traffic Defense
 
-Offline research codebase for encrypted traffic classification on local `NonVPN-PCAPs-01` packet captures.
+Research code for reversible `payload-only` traffic morphing against encrypted-traffic classifiers.
 
-This repository focuses on two settings:
+This repository implements the current offline stage of the project:
 
-1. `payload-only`: classify from encrypted TCP payload bytes only
-2. `header + encrypted-payload`: keep IP/TCP headers visible and classify from `header + encrypted payload`
+1. parse `pcap` / `pcapng` captures,
+2. extract transport-layer payload bytes,
+3. apply reversible payload morphing before payload parsing,
+4. rebuild morphed captures or datasets,
+5. train attack models on clean payloads,
+6. evaluate how well the morphed payloads mislead those classifiers.
 
-The second setting is the main local workflow on this machine and currently gives the best result.
+The design target is a controlled two-endpoint deployment setting where both endpoints can run a local proxy, sidecar, local VPN, or overlay-tunnel style component. The outer payload can be morphed, while the receiver restores it before the protected encrypted application payload is parsed.
 
-## Working Directory
+## Threat Model
 
-The local working directory used for the completed GPU run is:
+- Attacker is a `black-box` encrypted-traffic classifier.
+- Attacker observes `payload bytes only`.
+- Packet length, timing, and other side channels are currently out of scope.
+- Attacker may classify offline or online; the current evaluation pipeline focuses on `offline` classification.
+- Attacker does not perform adversarial training.
 
-```text
-/home/xuke/lpf/encrypted_traffic_defense
-```
+## Main Defense
 
-The local dataset path is:
+Current main method:
 
-```text
-/home/xuke/lpf/dataset/NonVPN-PCAPs-01
-```
+- `saliency-guided-xor-shuffle`
 
-The conda environment used for the GPU run is:
+Core idea:
 
-```text
-lpftorch2.0
-```
+1. train a surrogate `DeepPacket`-style classifier on clean payloads,
+2. compute block saliency on payload bytes,
+3. select the most salient blocks under a perturbation budget,
+4. apply a keyed reversible `xor + block shuffle` transform only to those selected blocks.
+
+The defense tracks perturbation cost explicitly:
+
+- `touched ratio`: fraction of payload bytes touched by the defense
+- `value ratio`: fraction of payload bytes whose values change
+- `position ratio`: fraction of payload bytes whose positions change
+
+## Implemented Attack Models
+
+- `DeepPacket`-style `1D-CNN`
+- `ET-BERT`-style hex-token Transformer
+- `BiGRU` byte-sequence classifier
+- `byte n-gram + Linear SVM`
+
+See [docs/ATTACK_MODELS.md](docs/ATTACK_MODELS.md) for details and current results.
 
 ## Repository Layout
 
 ```text
 encrypted_traffic_defense/
 ├── docs/
+│   ├── ATTACK_MODELS.md
 │   └── EXPERIMENTS.md
+├── envs/
+│   └── et_bert.yml
 ├── results/
-│   ├── metrics/
 │   └── summary.md
+├── scripts/
+│   ├── build_attack_model_summary.py
+│   ├── run_bigru_attack.sh
+│   ├── run_et_bert_attack.sh
+│   ├── run_high_accuracy_compare.sh
+│   ├── run_low_cost_compare.sh
+│   ├── run_ngram_svm_attack.sh
+│   └── run_ustc_experiment.sh
 ├── src/
-│   ├── models/
-│   │   ├── byte_cnn.py
-│   │   └── deeppacket_cnn.py
-│   ├── build_dataset.py
-│   ├── build_packet_dataset.py
-│   ├── constants.py
-│   ├── crypto_sim.py
-│   ├── data_loading.py
-│   ├── labeling.py
-│   ├── pcap_utils.py
-│   ├── train_classifier.py
-│   └── train_deeppacket.py
+│   └── rdpg/
+│       ├── artifacts.py
+│       ├── bigru_attack.py
+│       ├── cli.py
+│       ├── dataset.py
+│       ├── deeppacket.py
+│       ├── et_bert_attack.py
+│       ├── experiments.py
+│       ├── hex_transformer.py
+│       ├── morphing.py
+│       ├── ngram_svm_attack.py
+│       ├── pcap_io.py
+│       ├── plotting.py
+│       └── saliency_defense.py
+├── .gitignore
 ├── environment.yml
 ├── requirements.txt
 └── README.md
 ```
 
-## File Descriptions
+## Setup
 
-- `src/build_dataset.py`: build `payload-only` numpy datasets from local PCAP or PCAPNG files.
-- `src/build_packet_dataset.py`: build `header + encrypted-payload` numpy datasets by rebuilding each packet after encrypting only the TCP payload.
-- `src/pcap_utils.py`: low-level packet readers for `pcap` and `pcapng`, with TCP payload and full IP-packet iteration helpers.
-- `src/labeling.py`: infer one of the five experiment labels from the PCAP filename.
-- `src/crypto_sim.py`: simulate the encryption process with AES-CTR, a fixed experiment key, and a per-packet nonce derived from `source_name + packet_index`.
-- `src/data_loading.py`: load `.npy` splits and build PyTorch dataloaders.
-- `src/models/byte_cnn.py`: lightweight byte-level CNN baseline.
-- `src/models/deeppacket_cnn.py`: PyTorch DeepPacket-style CNN used for the main attack model.
-- `src/train_classifier.py`: train the ByteCNN baseline. It now defaults to `--device cuda` and raises an error if CUDA is requested but unavailable.
-- `src/train_deeppacket.py`: train the DeepPacket-style model. It now defaults to `--device cuda` and raises an error if CUDA is requested but unavailable.
-- `results/summary.md`: tracked summary of selected experiment results that are safe to upload.
-- `results/metrics/*.json`: tracked metric snapshots copied out of local runs.
-
-## Dataset and Classes
-
-The current local experiments use the uploaded directory:
-
-- `/home/xuke/lpf/dataset/NonVPN-PCAPs-01`
-
-The active class set is:
-
-- `aim_chat`
-- `email`
-- `facebook_audio`
-- `facebook_video`
-- `facebook_chat`
-
-`src/labeling.py` maps filenames with prefixes such as `aimchat*`, `email*`, `facebook_audio*`, `facebook_video*`, and `facebookchat*` into these five labels.
-
-## Environment Setup
-
-The repository includes both:
-
-- [`requirements.txt`](./requirements.txt)
-- [`environment.yml`](./environment.yml)
-
-The completed local run used the already-created conda environment `lpftorch2.0`.
-
-Activate it with:
+### Option 1: Conda
 
 ```bash
-source ~/.bashrc
-conda activate lpftorch2.0
-cd /home/xuke/lpf/encrypted_traffic_defense
+conda env create -f environment.yml
+conda activate encrypted-traffic-defense
 ```
 
-## Local GPU Run Procedure
-
-### 1. Build the header + encrypted-payload dataset
-
-This is the main dataset used for the best local result:
+### Option 2: Virtualenv
 
 ```bash
-source ~/.bashrc
-conda activate lpftorch2.0
-cd /home/xuke/lpf/encrypted_traffic_defense
-
-python -m src.build_packet_dataset \
-  --input-dir /home/xuke/lpf/dataset/NonVPN-PCAPs-01 \
-  --output-dir ./data/processed_packet_256_1000_real \
-  --packet-bytes 256 \
-  --max-packets-per-file 1000 \
-  --seed 42
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-The generated dataset metadata is stored at:
-
-```text
-/home/xuke/lpf/encrypted_traffic_defense/data/processed_packet_256_1000_real/metadata.json
-```
-
-That local dataset contains:
-
-- `num_samples = 17469`
-- `packet_bytes = 256`
-- `max_packets_per_file = 1000`
-
-### 2. Train the DeepPacket-style model on GPU
+### Optional ET-BERT-specific environment
 
 ```bash
-source ~/.bashrc
-conda activate lpftorch2.0
-cd /home/xuke/lpf/encrypted_traffic_defense
-
-python -m src.train_deeppacket \
-  --data-dir ./data/processed_packet_256_1000_real \
-  --device cuda \
-  --epochs 12 \
-  --batch-size 128 \
-  --dense-dims 600 500 400 300 200 100 50 \
-  --output-dir ./data/models_deeppacket_packet256_1000_real_e12
+conda env create -f envs/et_bert.yml -p ./.conda-envs/et-bert
+conda activate ./.conda-envs/et-bert
 ```
 
-### 3. Read the saved outputs
+## Data Assumptions
 
-Checkpoint:
-
-```text
-/home/xuke/lpf/encrypted_traffic_defense/data/models_deeppacket_packet256_1000_real_e12/deeppacket_cnn.pt
-```
-
-Metrics:
-
-```text
-/home/xuke/lpf/encrypted_traffic_defense/data/models_deeppacket_packet256_1000_real_e12/metrics.json
-```
-
-## Local Result Summary
-
-The best completed local run on this machine is:
-
-- input mode: `header + encrypted-payload`
-- model: `DeepPacket-style CNN`
-- dataset: `processed_packet_256_1000_real`
-- device: `cuda`
-- epochs: `12`
-- test accuracy: `0.8813429988553987`
-- best validation accuracy: `0.8702290076335878`
-
-This result comes from the local file:
-
-```text
-/home/xuke/lpf/encrypted_traffic_defense/data/models_deeppacket_packet256_1000_real_e12/metrics.json
-```
-
-## Additional Commands
-
-### Build the payload-only dataset
+The offline experiments expect a directory tree of `pcap` / `pcapng` files, for example:
 
 ```bash
-python -m src.build_dataset \
-  --input-dir /home/xuke/lpf/dataset/NonVPN-PCAPs-01 \
-  --output-dir ./data/processed \
-  --payload-bytes 128 \
-  --max-packets-per-file 500 \
-  --seed 42
+export DATASET_DIR=/path/to/USTC-TFC2016
 ```
 
-### Train the ByteCNN baseline on GPU
+The current formal experiments were run primarily on:
+
+- `USTC-TFC2016`
+- `ISCX-Tor2016`
+
+## Quick Start
+
+Inspect captures:
 
 ```bash
-python -m src.train_classifier \
-  --data-dir ./data/processed \
-  --device cuda \
-  --epochs 10 \
-  --batch-size 256 \
-  --output-dir ./data/models
+PYTHONPATH=src python3 -m rdpg.cli inspect --input "$DATASET_DIR"
 ```
 
-### Train the 1500-byte packet variant
+Morph captures:
 
 ```bash
-python -m src.train_deeppacket \
-  --data-dir ./data/processed_packet_1500_500 \
-  --device cuda \
-  --epochs 10 \
-  --batch-size 96 \
-  --dense-dims 600 500 400 300 200 100 50 \
-  --output-dir ./data/models_deeppacket_packet1500_500_e10
+PYTHONPATH=src python3 -m rdpg.cli morph \
+  --input "$DATASET_DIR" \
+  --output ./out/morphed \
+  --key rdpg-demo-key \
+  --mode xor-shuffle
 ```
 
-## GPU Notes
+Restore morphed captures:
 
-- `src/train_classifier.py` and `src/train_deeppacket.py` default to `--device cuda`.
-- If `--device cuda` is requested and CUDA is unavailable, training now fails fast instead of silently falling back to CPU.
-- Use `--device auto` only when fallback behavior is actually desired.
+```bash
+PYTHONPATH=src python3 -m rdpg.cli restore \
+  --input ./out/morphed \
+  --output ./out/restored \
+  --key rdpg-demo-key \
+  --mode xor-shuffle
+```
+
+Run the DeepPacket baseline:
+
+```bash
+PYTHONPATH=src python3 -m rdpg.cli run-deeppacket \
+  --dataset "$DATASET_DIR" \
+  --output-dir ./out/ustc_deeppacket \
+  --key rdpg-demo-key \
+  --fixed-length 1500 \
+  --max-packets-per-class 1000 \
+  --epochs 8
+```
+
+Run the saliency-guided defense:
+
+```bash
+PYTHONPATH=src python3 -m rdpg.cli run-saliency-defense \
+  --dataset "$DATASET_DIR" \
+  --output-dir ./out/saliency_highacc \
+  --key rdpg-demo-key \
+  --block-size 16 \
+  --edit-fraction 0.25 \
+  --fixed-length 1500 \
+  --max-packets-per-class 1000 \
+  --epochs 8
+```
+
+Run ET-BERT on a saved evaluation artifact:
+
+```bash
+bash scripts/run_et_bert_attack.sh \
+  ./out/saliency_highacc/evaluation_data.npz \
+  ./out/et_bert_attack
+```
+
+Run BiGRU on a saved evaluation artifact:
+
+```bash
+bash scripts/run_bigru_attack.sh \
+  ./out/saliency_highacc/evaluation_data.npz \
+  ./out/bigru_attack
+```
+
+Run byte n-gram Linear SVM on a saved evaluation artifact:
+
+```bash
+bash scripts/run_ngram_svm_attack.sh \
+  ./out/saliency_highacc/evaluation_data.npz \
+  ./out/ngram_svm_attack
+```
+
+Build the aggregate markdown and PDF summary table:
+
+```bash
+python3 scripts/build_attack_model_summary.py
+```
+
+## Main CLI Commands
+
+- `inspect`
+- `morph`
+- `restore`
+- `export-payloads`
+- `run-deeppacket`
+- `run-sweep`
+- `plot-tradeoff`
+- `run-saliency-defense`
+- `run-hex-transformer`
+- `run-et-bert`
+- `run-bigru`
+- `run-ngram-svm`
+
+## Current Results Snapshot
+
+Formal completed comparisons at roughly the same perturbation cost:
+
+- `DeepPacket`: clean `0.9540`, morphed `0.2160`, ASR `0.7741`
+- `ET-BERT mini`: clean `0.9515`, morphed `0.1155`, ASR `0.8807`
+- `byte n-gram + Linear SVM`: clean `0.9085`, morphed `0.3895`, ASR `0.5861`
+
+Validated third neural attack model:
+
+- `BiGRU`: clean `0.9485`, morphed `0.1195`, ASR `0.8777`
+
+See [results/summary.md](results/summary.md) for a compact written summary and [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) for the actual experiment workflow.
 
 ## Notes
 
-- The local `data/` directory is intentionally ignored by Git except for the specific tracked artifacts that were already present in this repository.
-- Packet bytes are converted to fixed-length arrays with truncation and zero padding.
-- `src/train_deeppacket.py` is a PyTorch implementation of the DeepPacket-style CNN branch adapted to the current five-class setup.
+- This repository is for the `offline validation` stage, not the final online proxy implementation.
+- `ET-BERT` here is evaluated through the integrated local ET-BERT-style pipeline and config-driven attack wrapper. Do not overclaim use of an official pretrained checkpoint unless you actually add one.
+- Large local artifacts under `out/` are intentionally ignored by Git.

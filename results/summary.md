@@ -1,29 +1,65 @@
-# Result Summary
+# Results Summary
 
-This directory contains uploaded summaries of selected local experiments. The raw `.npy` datasets and `.pt` checkpoints are intentionally excluded from Git tracking.
+Current formal comparison focuses on the high-accuracy `USTC-TFC2016` setting with:
 
-## Uploaded Experiments
+- fixed length `1500`
+- max packets per class `1000`
+- seed `42`
+- edit fraction `0.25`
+- block size `16`
 
-| Experiment | Input Mode | Input Length | Model | Epochs | Test Accuracy |
-| --- | --- | ---: | --- | ---: | ---: |
-| `payload_only_deeppacket_dp128_500_origfc` | payload-only | 128 | DeepPacket-style CNN | 6 | 0.3886 |
-| `header_payload_deeppacket_packet256_500` | header + encrypted payload | 256 | DeepPacket-style CNN | 6 | 0.7945 |
-| `header_payload_deeppacket_packet1500_500_e10` | header + encrypted payload | 1500 | DeepPacket-style CNN | 10 | 0.7779 |
-| `payload_only_bytecnn_smoke` | payload-only | 128 | ByteCNN | 2 | 0.3130 |
+## Main Defense
 
-## Main Observation
+- `saliency-guided-xor-shuffle`
 
-Under the current simulated encryption setting:
+## DeepPacket
 
-- `payload-only` classification is much harder
-- keeping IP/TCP headers visible raises accuracy substantially
-- the best uploaded result is the `256-byte` full-packet variant with `test_acc = 0.7945`
+- clean `0.9540`
+- morphed `0.2160`
+- ASR `0.7741`
+- touched ratio `0.2453`
 
-## Metric Files
+Baselines:
 
-See:
+- `sparse-pad`: morphed `0.8530`, ASR `0.1074`
+- `sparse-xor-shuffle`: morphed `0.8775`, ASR `0.0802`
 
-- [`results/metrics/payload_only_deeppacket_dp128_500_origfc.json`](./metrics/payload_only_deeppacket_dp128_500_origfc.json)
-- [`results/metrics/header_payload_deeppacket_packet256_500.json`](./metrics/header_payload_deeppacket_packet256_500.json)
-- [`results/metrics/header_payload_deeppacket_packet1500_500_e10.json`](./metrics/header_payload_deeppacket_packet1500_500_e10.json)
-- [`results/metrics/payload_only_bytecnn_smoke.json`](./metrics/payload_only_bytecnn_smoke.json)
+## ET-BERT (`mini_config.json`)
+
+- clean `0.9515`
+- morphed `0.1155`
+- ASR `0.8807`
+- touched ratio `0.2453`
+
+Baselines:
+
+- `sparse-pad`: morphed `0.8430`, ASR `0.1151`
+- `sparse-xor-shuffle`: morphed `0.8435`, ASR `0.1151`
+
+## BiGRU
+
+Validated on the main saliency artifact:
+
+- clean `0.9485`
+- morphed `0.1195`
+- ASR `0.8777`
+
+## Byte N-Gram Linear SVM
+
+- clean `0.9085`
+- morphed `0.3895`
+- ASR `0.5861`
+
+Baselines:
+
+- `sparse-pad`: morphed `0.8655`, ASR `0.0699`
+- `sparse-xor-shuffle`: morphed `0.8770`, ASR `0.0512`
+
+## Short Takeaway
+
+At nearly identical perturbation cost, the saliency-guided reversible defense remains substantially stronger than the two sparse random baselines across:
+
+- DeepPacket,
+- ET-BERT,
+- BiGRU,
+- byte n-gram Linear SVM.

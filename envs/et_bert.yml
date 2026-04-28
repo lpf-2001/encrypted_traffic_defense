@@ -1,0 +1,15 @@
+name: et-bert
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - numpy
+  - scikit-learn
+  - pip:
+      - torch
+      - scapy
+      - sentencepiece
+      - tqdm
+      - six
+      - packaging

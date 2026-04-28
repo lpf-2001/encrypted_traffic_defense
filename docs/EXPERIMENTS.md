@@ -1,95 +1,133 @@
-# Experiments
+# Experiment Workflow
 
-## Scope
+This repository currently supports a two-stage workflow:
 
-This repository currently supports offline packet-level experiments built on top of local PCAP files. The codebase is organized around a simple pipeline:
+1. build an offline dataset from packet captures and evaluate reversible payload morphing,
+2. reuse the saved `evaluation_data.npz` artifact to benchmark multiple downstream attack models.
 
-1. parse packets from PCAP/PCAPNG files
-2. define a simulated encryption process `B`
-3. serialize fixed-length packet inputs
-4. train attacker models on those inputs
+## Stage 1: Build Clean vs Morphed Payload Evaluation Data
 
-## Definitions
+Use either the plain DeepPacket pipeline or the saliency-guided defense pipeline.
 
-### Simulated Encryption Process `B`
+### DeepPacket baseline
 
-`B` is implemented in [`src/crypto_sim.py`](../src/crypto_sim.py).
+```bash
+PYTHONPATH=src python3 -m rdpg.cli run-deeppacket \
+  --dataset "$DATASET_DIR" \
+  --output-dir ./out/ustc_deeppacket \
+  --key rdpg-demo-key \
+  --mode xor-shuffle \
+  --block-size 16 \
+  --edit-fraction 1.0 \
+  --fixed-length 1500 \
+  --max-packets-per-class 1000 \
+  --epochs 8
+```
 
-- The payload is encrypted with AES-CTR
-- A fixed experiment key is used
-- The nonce is derived from `source_name + packet_index`
-- The transformation is length-preserving
+### Saliency-guided defense
 
-This design is intended for controlled offline experiments, not for protocol-accurate replay of TLS or Tor.
+```bash
+PYTHONPATH=src python3 -m rdpg.cli run-saliency-defense \
+  --dataset "$DATASET_DIR" \
+  --output-dir ./out/saliency_highacc_seed42 \
+  --key rdpg-demo-key \
+  --block-size 16 \
+  --edit-fraction 0.25 \
+  --fixed-length 1500 \
+  --max-packets-per-class 1000 \
+  --epochs 8 \
+  --seed 42
+```
 
-## Input Modes
+Main exported artifact:
 
-### Payload-only
+- `evaluation_data.npz`
 
-Implemented through [`src/build_dataset.py`](../src/build_dataset.py).
+That artifact contains:
 
-- Extract only `TCP payload`
-- Apply `B(payload)`
-- Pad or truncate to a fixed byte length
+- clean training payloads,
+- clean test payloads,
+- morphed test payloads,
+- labels,
+- sample IDs,
+- perturbation-cost metadata.
 
-This setting isolates the attacker to encrypted content bytes only.
+## Stage 2: Reuse the Same Artifact Across Attack Models
 
-### Header + Encrypted Payload
+### ET-BERT-style Transformer
 
-Implemented through [`src/build_packet_dataset.py`](../src/build_packet_dataset.py).
+```bash
+bash scripts/run_et_bert_attack.sh \
+  ./out/saliency_highacc_seed42/evaluation_data.npz \
+  ./out/et_bert_attack_saliency_seed42
+```
 
-- Extract packet bytes from the IP layer onward
-- Keep the IP/TCP header unencrypted
-- Encrypt only the `TCP payload`
-- Rebuild the packet bytes with encrypted payload
-- Pad or truncate to a fixed packet length
+### BiGRU byte-sequence classifier
 
-This setting is closer to realistic packet classification because the attacker sees visible headers plus encrypted content.
+```bash
+bash scripts/run_bigru_attack.sh \
+  ./out/saliency_highacc_seed42/evaluation_data.npz \
+  ./out/bigru_attack_saliency_seed42
+```
 
-## Models
+### Byte n-gram Linear SVM
 
-### ByteCNN Baseline
+```bash
+bash scripts/run_ngram_svm_attack.sh \
+  ./out/saliency_highacc_seed42/evaluation_data.npz \
+  ./out/ngram_svm_attack_saliency_seed42
+```
 
-Implemented in [`src/models/byte_cnn.py`](../src/models/byte_cnn.py).
+## Formal Comparison Settings
 
-- Embedding-based byte sequence encoder
-- 1D convolutions + adaptive pooling
-- Lightweight baseline for encrypted payload classification
+### High-accuracy main setting
 
-### DeepPacket-style CNN
+- dataset: `USTC-TFC2016`
+- fixed length: `1500`
+- max packets per class: `1000`
+- seed: `42`
+- edit fraction: `0.25`
+- block size: `16`
 
-Implemented in [`src/models/deeppacket_cnn.py`](../src/models/deeppacket_cnn.py).
+Run the DeepPacket-side sweep:
 
-This is a PyTorch port of the CNN branch in the original TensorFlow/Keras `deeppacket` code:
+```bash
+bash scripts/run_high_accuracy_compare.sh "$DATASET_DIR"
+```
 
-- `Conv1d(1 -> 200, kernel=5)`
-- `Conv1d(200 -> 100, kernel=4)`
-- `MaxPool1d(2)`
-- deep fully connected stack
+### Low-cost smoke / pilot setting
 
-The architecture is adapted only where necessary:
+```bash
+bash scripts/run_low_cost_compare.sh "$DATASET_DIR"
+```
 
-- input length is inferred from the dataset
-- output size matches the current number of classes
+## Output Files
 
-## Current Dataset Split
+Typical output directories contain:
 
-Classes:
+- `metrics.json`
+- `summary.md`
+- `predictions.csv`
+- `confusion_clean.csv`
+- `confusion_morphed.csv`
 
-- `aim_chat`
-- `email`
-- `facebook_audio`
-- `facebook_video`
-- `facebook_chat`
+Additional model files:
 
-Typical split used in the current code:
+- `deeppacket_like.keras`
+- `et_bert_attack.pt`
+- `bigru_attack.keras`
+- `ngram_svm_attack.joblib`
 
-- train: 70%
-- valid: 15%
-- test: 15%
+## Summary Table
 
-## Reproducibility Notes
+After running the selected attack models, build the consolidated markdown and PDF table:
 
-- The code runs on CPU by default and will use MPS/CUDA only if available.
-- Generated `data/` artifacts are not committed to Git.
-- Uploaded experiment summaries are copied into [`results/`](../results).
+```bash
+python3 scripts/build_attack_model_summary.py
+```
+
+Outputs:
+
+- `out/attack_model_summary.md`
+- `out/attack_model_summary_table.md`
+- `out/attack_model_summary_table.pdf`
